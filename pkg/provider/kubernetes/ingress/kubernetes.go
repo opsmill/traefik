@@ -181,6 +181,7 @@ type EndpointIngress struct {
 	Hostname               string `description:"Hostname used for Kubernetes Ingress endpoints." json:"hostname,omitempty" toml:"hostname,omitempty" yaml:"hostname,omitempty"`
 	PublishedService       string `description:"Published Kubernetes Service to copy status from." json:"publishedService,omitempty" toml:"publishedService,omitempty" yaml:"publishedService,omitempty"`
 	RestrictToBackendNodes bool   `description:"When publishedService is a NodePort, only publish the addresses of nodes that host the service's ready backend endpoints (default: false, publish all cluster nodes)." json:"restrictToBackendNodes,omitempty" toml:"restrictToBackendNodes,omitempty" yaml:"restrictToBackendNodes,omitempty" export:"true"`
+	PublishInternalIPv6    bool   `description:"When publishedService is a NodePort, also publish nodes' IPv6 InternalIP addresses (in addition to ExternalIPs). IPv4 InternalIPs are not published." json:"publishInternalIPv6,omitempty" toml:"publishInternalIPv6,omitempty" yaml:"publishInternalIPv6,omitempty" export:"true"`
 }
 
 func (p *Provider) newK8sClient(ctx context.Context) (*clientWrapper, error) {
@@ -529,6 +530,16 @@ func (p *Provider) updateIngressStatus(ing *netv1.Ingress, k8sClient Client) err
 						IP:    address.Address,
 						Ports: ports,
 					})
+					continue
+				}
+				if p.IngressEndpoint.PublishInternalIPv6 && address.Type == corev1.NodeInternalIP {
+					parsed := net.ParseIP(address.Address)
+					if parsed != nil && parsed.To4() == nil {
+						ingressStatus = append(ingressStatus, netv1.IngressLoadBalancerIngress{
+							IP:    address.Address,
+							Ports: ports,
+						})
+					}
 				}
 			}
 		}

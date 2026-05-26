@@ -2946,6 +2946,7 @@ func TestIngressEndpointPublishedService(t *testing.T) {
 		desc                         string
 		disableClusterScopeResources bool
 		restrictToBackendNodes       bool
+		publishInternalIPv6          bool
 		expected                     []netv1.IngressLoadBalancerIngress
 	}{
 		{
@@ -3025,6 +3026,45 @@ func TestIngressEndpointPublishedService(t *testing.T) {
 			},
 		},
 		{
+			desc:                "Published Service NodePort PublishInternalIPv6",
+			publishInternalIPv6: true,
+			expected: []netv1.IngressLoadBalancerIngress{
+				{
+					// node1: ExternalIP is published as today.
+					IP: "1.2.3.4",
+					Ports: []netv1.IngressPortStatus{
+						{Port: 9090, Protocol: "TCP"},
+						{Port: 9091, Protocol: "TCP"},
+					},
+				},
+				{
+					// node1: IPv6 InternalIP is also published when the flag is on.
+					IP: "2001:db8::1",
+					Ports: []netv1.IngressPortStatus{
+						{Port: 9090, Protocol: "TCP"},
+						{Port: 9091, Protocol: "TCP"},
+					},
+				},
+				{
+					// node2: ExternalIP.
+					IP: "5.6.7.8",
+					Ports: []netv1.IngressPortStatus{
+						{Port: 9090, Protocol: "TCP"},
+						{Port: 9091, Protocol: "TCP"},
+					},
+				},
+				{
+					// node2: IPv6 InternalIP.
+					IP: "2001:db8::2",
+					Ports: []netv1.IngressPortStatus{
+						{Port: 9090, Protocol: "TCP"},
+						{Port: 9091, Protocol: "TCP"},
+					},
+				},
+				// node IPv4 InternalIPs (10.0.0.1, 10.0.0.2) are intentionally absent.
+			},
+		},
+		{
 			desc: "Published Service ExternalName",
 			expected: []netv1.IngressLoadBalancerIngress{
 				{
@@ -3057,6 +3097,7 @@ func TestIngressEndpointPublishedService(t *testing.T) {
 				IngressEndpoint: &EndpointIngress{
 					PublishedService:       "default/published-service",
 					RestrictToBackendNodes: test.restrictToBackendNodes,
+					PublishInternalIPv6:    test.publishInternalIPv6,
 				},
 			}
 			p.loadConfigurationFromIngresses(t.Context(), client)
