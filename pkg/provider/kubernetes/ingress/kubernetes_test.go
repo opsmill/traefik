@@ -2945,6 +2945,7 @@ func TestIngressEndpointPublishedService(t *testing.T) {
 	testCases := []struct {
 		desc                         string
 		disableClusterScopeResources bool
+		restrictToBackendNodes       bool
 		expected                     []netv1.IngressLoadBalancerIngress
 	}{
 		{
@@ -3009,6 +3010,21 @@ func TestIngressEndpointPublishedService(t *testing.T) {
 			},
 		},
 		{
+			desc:                   "Published Service NodePort RestrictToBackendNodes",
+			restrictToBackendNodes: true,
+			expected: []netv1.IngressLoadBalancerIngress{
+				{
+					// Only node1 hosts a ready backend endpoint of published-service;
+					// node2's endpoint is ready:false. Expect just node1's ExternalIP.
+					IP: "1.2.3.4",
+					Ports: []netv1.IngressPortStatus{
+						{Port: 9090, Protocol: "TCP"},
+						{Port: 9091, Protocol: "TCP"},
+					},
+				},
+			},
+		},
+		{
 			desc: "Published Service ExternalName",
 			expected: []netv1.IngressLoadBalancerIngress{
 				{
@@ -3039,7 +3055,8 @@ func TestIngressEndpointPublishedService(t *testing.T) {
 			p := Provider{
 				DisableClusterScopeResources: test.disableClusterScopeResources,
 				IngressEndpoint: &EndpointIngress{
-					PublishedService: "default/published-service",
+					PublishedService:       "default/published-service",
+					RestrictToBackendNodes: test.restrictToBackendNodes,
 				},
 			}
 			p.loadConfigurationFromIngresses(t.Context(), client)

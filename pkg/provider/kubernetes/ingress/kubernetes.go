@@ -177,9 +177,10 @@ func (p *Provider) applyRouterTransform(ctx context.Context, rt *dynamic.Router,
 
 // EndpointIngress holds the endpoint information for the Kubernetes provider.
 type EndpointIngress struct {
-	IP               string `description:"IP used for Kubernetes Ingress endpoints." json:"ip,omitempty" toml:"ip,omitempty" yaml:"ip,omitempty"`
-	Hostname         string `description:"Hostname used for Kubernetes Ingress endpoints." json:"hostname,omitempty" toml:"hostname,omitempty" yaml:"hostname,omitempty"`
-	PublishedService string `description:"Published Kubernetes Service to copy status from." json:"publishedService,omitempty" toml:"publishedService,omitempty" yaml:"publishedService,omitempty"`
+	IP                     string `description:"IP used for Kubernetes Ingress endpoints." json:"ip,omitempty" toml:"ip,omitempty" yaml:"ip,omitempty"`
+	Hostname               string `description:"Hostname used for Kubernetes Ingress endpoints." json:"hostname,omitempty" toml:"hostname,omitempty" yaml:"hostname,omitempty"`
+	PublishedService       string `description:"Published Kubernetes Service to copy status from." json:"publishedService,omitempty" toml:"publishedService,omitempty" yaml:"publishedService,omitempty"`
+	RestrictToBackendNodes bool   `description:"When publishedService is a NodePort, only publish the addresses of nodes that host the service's ready backend endpoints (default: false, publish all cluster nodes)." json:"restrictToBackendNodes,omitempty" toml:"restrictToBackendNodes,omitempty" yaml:"restrictToBackendNodes,omitempty" export:"true"`
 }
 
 func (p *Provider) newK8sClient(ctx context.Context) (*clientWrapper, error) {
@@ -506,6 +507,13 @@ func (p *Provider) updateIngressStatus(ing *netv1.Ingress, k8sClient Client) err
 			return fmt.Errorf("getting nodes: %w", err)
 		}
 
+		if p.IngressEndpoint.RestrictToBackendNodes {
+			nodes, err = filterNodesByServiceBackends(k8sClient, serviceNamespace, serviceName, nodes)
+			if err != nil {
+				return fmt.Errorf("filtering nodes by backend endpoints for service %s: %w", p.IngressEndpoint.PublishedService, err)
+			}
+		}
+
 		var ports []netv1.IngressPortStatus
 		for _, port := range service.Spec.Ports {
 			ports = append(ports, netv1.IngressPortStatus{
@@ -535,6 +543,42 @@ func (p *Provider) updateIngressStatus(ing *netv1.Ingress, k8sClient Client) err
 	}
 
 	return k8sClient.UpdateIngressStatus(ing, ingressStatus)
+}
+
+// filterNodesByServiceBackends returns the subset of nodes that host at
+// least one ready backend endpoint of the given service. Mirrors the
+// behavior of haproxy-ingress (pkg/controller/services/svcaddress.go) so
+// that NodePort-based publishedService only advertises nodes actually
+// serving the workload, rather than every node in the cluster.
+func filterNodesByServiceBackends(k8sClient Client, namespace, serviceName string, nodes []*corev1.Node) ([]*corev1.Node, error) {
+	endpointSlices, err := k8sClient.GetEndpointSlicesForService(namespace, serviceName)
+	if err != nil {
+		return nil, fmt.Errorf("getting endpoint slices: %w", err)
+	}
+
+	backendNodes := make(map[string]struct{})
+	for _, slice := range endpointSlices {
+		for _, ep := range slice.Endpoints {
+			if ep.NodeName == nil || *ep.NodeName == "" {
+				continue
+			}
+			// Skip endpoints explicitly marked not-ready. A nil Ready
+			// pointer means "unknown" and conventionally defaults to
+			// ready (matches kube-proxy / haproxy-ingress).
+			if ep.Conditions.Ready != nil && !*ep.Conditions.Ready {
+				continue
+			}
+			backendNodes[*ep.NodeName] = struct{}{}
+		}
+	}
+
+	filtered := make([]*corev1.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if _, ok := backendNodes[n.Name]; ok {
+			filtered = append(filtered, n)
+		}
+	}
+	return filtered, nil
 }
 
 func (p *Provider) shouldProcessIngress(ingress *netv1.Ingress, ingressClasses []*netv1.IngressClass) bool {
